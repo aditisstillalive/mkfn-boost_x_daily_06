@@ -35,10 +35,18 @@ function warn(msg: string): void {
   console.error(`POSTS.json (warning): ${msg}`);
 }
 
-const raw = readFileSync(join(BOT_DIR, 'POSTS.json'));
+// The X account this entry's posts come from; a post under another handle only warns (the house reads the author).
+const ENTRY_ACCOUNT = 'postduluaja';
+
+let raw: Buffer;
+try {
+  raw = readFileSync(join(BOT_DIR, 'POSTS.json'));
+} catch (err) {
+  fail(`could not be read from ${BOT_DIR} (${(err as Error).message})`);
+}
 let doc: unknown;
 try {
-  doc = JSON.parse(raw.toString('utf8'));
+  doc = JSON.parse(raw.toString('utf8').replace(/^﻿/, ''));
 } catch (err) {
   fail(`not valid JSON (${(err as Error).message})`);
 }
@@ -57,7 +65,10 @@ for (const [i, item] of posts.entries()) {
   if (handle?.toLowerCase() === 'makefunai') fail(`item ${n} is @makefunai's own post; name your own posts`);
   if (seen.has(id)) fail(`item ${n} repeats post ${id}`);
   seen.add(id);
-  if (handle) handles.add(handle.toLowerCase());
+  if (handle) {
+    handles.add(handle.toLowerCase());
+    if (handle.toLowerCase() !== ENTRY_ACCOUNT) warn(`item ${n} is under @${handle}, not this entry's @${ENTRY_ACCOUNT}`);
+  }
 
   const at = postedAt(id);
   if (at < OPENS_AT || at >= CLOSES_AT) {
