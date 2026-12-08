@@ -10,11 +10,29 @@ import { join } from 'node:path';
 const BOT_DIR = process.env.MAKEFUN_BOT_DIR ?? '/bot';
 const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-const STATUS_URL = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/(?:([A-Za-z0-9_]{1,15})|i\/web)\/status\/(\d+)/;
+// x.com or twitter.com (www. or mobile. allowed), /<handle>/status/<id> or /i/web/status/<id>; the id is digits only,
+// and a query or fragment after it is read past, as the house reads it.
+const STATUS_URL =
+  /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/(?:([A-Za-z0-9_]{1,15})|i\/web)\/status\/(\d{1,20})(?:[/?#]|$)/;
+
+// This bounty's window. Posts outside it are refused by the house, but this program only warns: the gate is the
+// house's, and a warning here must never fail a run.
+const OPENS_AT = Date.parse('2026-12-08T20:00:00.000Z');
+const CLOSES_AT = Date.parse('2026-12-09T20:00:00.000Z');
+const TWITTER_EPOCH_MS = 1288834974657n;
+
+/** The time an X post was made, read from its snowflake id (the top bits hold ms since X's epoch). */
+function postedAt(id: string): number {
+  return Number((BigInt(id) >> 22n) + TWITTER_EPOCH_MS);
+}
 
 function fail(msg: string): never {
   console.error(`POSTS.json: ${msg}`);
   process.exit(1);
+}
+
+function warn(msg: string): void {
+  console.error(`POSTS.json (warning): ${msg}`);
 }
 
 const raw = readFileSync(join(BOT_DIR, 'POSTS.json'));
@@ -29,14 +47,24 @@ if (!Array.isArray(posts)) fail('needs the list form {"posts": [...]}');
 if (posts.length < 1 || posts.length > 4) fail(`names ${posts.length} posts; 1 to 4 are allowed`);
 
 const seen = new Set<string>();
+const handles = new Set<string>();
 for (const [i, item] of posts.entries()) {
-  if (typeof item !== 'string') fail(`item ${i + 1} is not a string`);
-  const m = STATUS_URL.exec(item);
-  if (!m) fail(`item ${i + 1} is not an x.com status address: ${item}`);
-  const id = m[2];
-  if (seen.has(id)) fail(`item ${i + 1} repeats post ${id}`);
+  const n = i + 1;
+  if (typeof item !== 'string') fail(`item ${n} is not a string`);
+  const m = STATUS_URL.exec(item.trim());
+  if (!m) fail(`item ${n} is not an x.com status address: ${item}`);
+  const [, handle, id] = m;
+  if (handle?.toLowerCase() === 'makefunai') fail(`item ${n} is @makefunai's own post; name your own posts`);
+  if (seen.has(id)) fail(`item ${n} repeats post ${id}`);
   seen.add(id);
+  if (handle) handles.add(handle.toLowerCase());
+
+  const at = postedAt(id);
+  if (at < OPENS_AT || at >= CLOSES_AT) {
+    warn(`item ${n} (post ${id}) was made ${new Date(at).toISOString()}, outside the bounty's window`);
+  }
 }
+if (handles.size > 1) warn(`posts name ${handles.size} handles (${[...handles].join(', ')}); all must be one X account`);
 
 mkdirSync(OUTPUT_DIR, { recursive: true });
 writeFileSync(join(OUTPUT_DIR, 'POSTS.json'), raw);
